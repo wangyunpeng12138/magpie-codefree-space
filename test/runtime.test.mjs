@@ -224,6 +224,44 @@ test("file login: refresh and atomic rewrite keep the file valid", async (t) => 
   assert.ok(!JSON.stringify(saved).includes("refresh-old"))
 })
 
+test("authorize() takes no arguments and returns the callback flow magpie destructures", async (t) => {
+  const ref = await spaceFixture(t)
+  const { DatabaseSync } = await import("node:sqlite")
+  const db = new DatabaseSync(ref.path)
+  const user = JSON.parse(db.prepare("SELECT value FROM ItemTable WHERE key = ?").get(USER_KEY).value)
+  user["srd-copilot.updateUserCache"].cfTokenExpiresAt = Date.now() + 3600000
+  db.prepare("UPDATE ItemTable SET value = ? WHERE key = ?").run(JSON.stringify(user), USER_KEY)
+  db.close()
+
+  const previousDb = process.env.MAGPIE_CODEFREE_SPACE_DB
+  const previousFile = process.env.MAGPIE_CODEFREE_SPACE_AUTH_FILE
+  process.env.MAGPIE_CODEFREE_SPACE_DB = ref.path
+  process.env.MAGPIE_CODEFREE_SPACE_AUTH_FILE = join(ref.path + ".absent", "auth.json")
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => { throw new Error("offline") }
+  t.after(() => {
+    globalThis.fetch = originalFetch
+    if (previousDb === undefined) delete process.env.MAGPIE_CODEFREE_SPACE_DB
+    else process.env.MAGPIE_CODEFREE_SPACE_DB = previousDb
+    if (previousFile === undefined) delete process.env.MAGPIE_CODEFREE_SPACE_AUTH_FILE
+    else process.env.MAGPIE_CODEFREE_SPACE_AUTH_FILE = previousFile
+  })
+
+  const hooks = await CodeFreeSpaceAuthPlugin()
+  // magpie calls authorize() with no arguments, then reads `callback` from the result.
+  const flow = await hooks.auth.methods[0].authorize()
+  assert.equal(typeof flow, "object")
+  assert.equal(flow.method, "auto")
+  assert.equal(flow.url, "")
+  assert.equal(typeof flow.instructions, "string")
+  assert.equal(typeof flow.callback, "function")
+  const result = await flow.callback()
+  assert.equal(result.type, "success")
+  assert.equal(result.accountId, "123")
+  assert.ok(String(result.key).startsWith("codefree-space-local:"))
+  assert.equal(parseLocalKey({ type: "api", key: result.key }).path, ref.path)
+})
+
 test("missing/expired credentials make no network requests; plugin shape loads offline", async (t) => {
   const ref = await spaceFixture(t)
   const { DatabaseSync } = await import("node:sqlite")

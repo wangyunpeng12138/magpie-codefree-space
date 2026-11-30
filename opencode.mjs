@@ -36,16 +36,18 @@ export const CodeFreeSpaceAuthPlugin = async () => {
         {
           type: "oauth",
           label: "读取本机 CodeFree Space 登录态",
-          async authorize({ callback }) {
-            const { source, path, userId, credential } = await connectSource()
-            const submit = async () => {
-              const ref = { source, path, userId }
-              await runtime.token(ref)
-              await runtime.models(ref).catch(() => null)
-              return { type: "success", key: localKey(path, userId, source), accountId: userId }
+          async authorize() {
+            const { source, path, userId } = await connectSource()
+            return {
+              url: "", method: "auto",
+              instructions: "已找到 CodeFree Space 本机登录态，正在连接…",
+              callback: async () => {
+                const ref = { source, path, userId }
+                await runtime.token(ref)
+                await runtime.models(ref).catch(() => null)
+                return { type: "success", key: localKey(path, userId, source), accountId: userId }
+              },
             }
-            if (callback) return await callback({ type: "authorized" }).then(() => submit())
-            return await submit()
           },
         },
       ],
