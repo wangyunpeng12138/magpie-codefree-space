@@ -15,6 +15,10 @@ export const VERSION = "1.127.0"
 const TOKEN_PATH = "/login/oauth/access_token"
 const CHAT_PATH = "/api/acbackend/codechat/v1/completions"
 export const MODELS_PATH = "/api/aebackend/modelmanager/v1/assistant/models"
+// Space prefers the client-scoped catalog; the assistant-level endpoint above is
+// only its fallback and returns a reduced list (no GLM-5.3 / DeepSeek / TeleXing).
+export const CLIENT_MODELS_PATH = "/api/acbackend/modelmgr/v1/clients/codefree-ide/versions/"
+export const clientModelsPath = (version) => CLIENT_MODELS_PATH + encodeURIComponent(version)
 const SITES = new Set(["https://www.srdcloud.cn", "https://dev.srdcloud.cn", "https://test.srdcloud.cn"])
 const USER_KEY = "srdcloud.codefree-ide"
 const AGENT_KEY = "srdcloud.srdcloud-chat-agent"
@@ -382,17 +386,24 @@ export function createRuntime({
   }
 
   async function models(ref) {
-    const res = await signedRequest(ref, MODELS_PATH, { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(30000) })
-    if (res.ok) {
+    // Client-scoped catalog first (full list), then Space's assistant fallback.
+    for (const path of [clientModelsPath(version), MODELS_PATH]) {
+      let res
+      try {
+        res = await signedRequest(ref, path, { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(30000) })
+      } catch { continue }
+      if (!res.ok) { await res.body?.cancel().catch(() => {}); continue }
       const body = await res.json().catch(() => null)
-      const rows = Array.isArray(body?.data) ? body.data : Array.isArray(body?.data?.list) ? body.data.list : Array.isArray(body?.list) ? body.list : null
+      const rows = Array.isArray(body?.data) ? body.data : Array.isArray(body?.data?.list) ? body.data.list : Array.isArray(body?.list) ? body.list : Array.isArray(body?.models) ? body.models : null
       const catalog = {}
       for (const row of rows || []) {
+        // Space hides/marks unusable entries itself; never advertise those.
+        if (row?.visible === false || row?.disabled === true || row?.enabled === false || row?.policyState === "disabled") continue
         const mapped = modelRow(row)
         if (mapped) catalog[mapped.id] = mapped
       }
       if (Object.keys(catalog).length) return catalog
-    } else await res.body?.cancel().catch(() => {})
+    }
     const cred = await readCredential(ref, env)
     const snapshot = {}
     for (const row of cred.modelSnapshot || []) {

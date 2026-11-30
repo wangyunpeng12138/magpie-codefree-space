@@ -116,7 +116,7 @@ test("concurrent model discovery refreshes once and persists rotated tokens into
       return refreshed()
     }
     catalogs++
-    assert.equal(url, BASE + "/api/aebackend/modelmanager/v1/assistant/models")
+    assert.equal(url, BASE + "/api/acbackend/modelmgr/v1/clients/codefree-ide/versions/1.127.0")
     assert.equal(h(init).get("x-cf-token"), "access-new")
     assert.equal(h(init).get("userid"), "123")
     assert.equal(h(init).get("x-cf-appid"), "client")
@@ -145,6 +145,38 @@ test("model catalog falls back to the on-disk snapshot when the endpoint fails",
   const models = await runtime.models(ref)
   assert.equal(models["snapshot-model"].name, "Snapshot model")
   assert.equal(models["snapshot-model"].options.source, "space-snapshot")
+})
+
+test("client-scoped catalog is preferred and the assistant endpoint is only the fallback", async (t) => {
+  const ref = await spaceFixture(t)
+  const seen = []
+  const client = (body) => json(body)
+  let runtime = createRuntime({ fetchImpl: async (url) => {
+    if (url.includes("access_token")) return refreshed()
+    seen.push(url)
+    if (url.includes("/modelmgr/v1/clients/")) return client({ optResult: 0, data: [] })
+    return client({ optResult: 0, data: [
+      { modelName: "GLM-5.3", displayName: "GLM-5.3", maxTokens: 184000, maxOutputTokens: 16000 },
+      { modelName: "DeepSeek-V4.1-Flash-1017", modelType: "multimodal" },
+      { modelName: "hidden-model", visible: false },
+      { modelName: "blocked-model", policyState: "disabled" },
+    ] })
+  }, secretsLoader: stubSecrets })
+  const models = await runtime.models(ref)
+  assert.equal(seen[0], BASE + "/api/acbackend/modelmgr/v1/clients/codefree-ide/versions/1.127.0")
+  assert.equal(seen[1], BASE + "/api/aebackend/modelmanager/v1/assistant/models")
+  assert.deepEqual(Object.keys(models).sort(), ["DeepSeek-V4.1-Flash-1017", "GLM-5.3"])
+  assert.equal(models["DeepSeek-V4.1-Flash-1017"].attachment, true)
+
+  // A healthy client catalog short-circuits the fallback entirely.
+  seen.length = 0
+  runtime = createRuntime({ fetchImpl: async (url) => {
+    if (url.includes("access_token")) return refreshed()
+    seen.push(url)
+    return client({ optResult: 0, data: [{ modelName: "TeleXing4.0-29B-A4B" }] })
+  }, secretsLoader: stubSecrets })
+  assert.deepEqual(Object.keys(await runtime.models(ref)), ["TeleXing4.0-29B-A4B"])
+  assert.equal(seen.length, 1)
 })
 
 test("chat remaps endpoint, strips foreign credentials and preserves tools and SSE byte-for-byte", async (t) => {

@@ -238,7 +238,7 @@ magpie-codefree-space/
 
 - 刷新：`POST {base}/login/oauth/access_token`，`grant_type=refresh_x_cf_token`，字段 `x_cf_token`/`x_cf_refresh_token`/`x_cf_token_expires_in`/`x_cf_refresh_token_expires_in`（兼容 `access_token` 系列字段）。
 - 对话：`POST /api/acbackend/codechat/v1/completions`，SSE 中 `reasoning_content` 与 `content` 交错透传。
-- 模型目录：`GET /api/aebackend/modelmanager/v1/assistant/models`，兼容三种信封形状；失败时回退 `state.vscdb` 中 `srdcloud.model.list` 快照。
+- 模型目录：优先 Space 同款客户端级 `GET /api/acbackend/modelmgr/v1/clients/codefree-ide/versions/{clientVersion}`（完整 5 个模型），其次 `GET /api/aebackend/modelmanager/v1/assistant/models`（旧接口，仅 Auto 与 Qwen3.8-27B），最后回退 `state.vscdb` 中 `srdcloud.model.list` 快照；`visible:false`、`policyState:"disabled"` 等 Space 自身也隐藏的条目会被过滤。
 - 签名头与设计稿一致；`signingSecret` 与 `appId` 优先来自登录态，其次 `resources\app\extensions\srdcloud-authentication\.srd.encrypt`（AES-256-GCM，密钥为 product.json `bistro`）解密出的 dotenv。
 
 ### 验证状态
