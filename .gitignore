@@ -1,0 +1,14 @@
+# dependencies
+node_modules/
+
+# intermediate artifacts from research and development
+temp/
+
+# logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
