@@ -45,7 +45,7 @@ Space 的用户数据目录为 `%APPDATA%\CodeFree`（Electron userData）。登
 
 | key | 内容 |
 |---|---|
-| `srdcloud.codefree-ide` | `srd-copilot.updateUserCache`：`userId`、`userAccount`、`userEmail`、`apiKey`、`cfToken`、`cfTokenExpiresAt`、`refreshToken`、`refreshTokenExpiresAt`、`appId`（即 OAuth `client_id` / `X-Cf-AppId`，实测 `254203b583242emjhkbx`）、`signingSecret`、`baseURL`（`https://www.srdcloud.cn`） |
+| `srdcloud.codefree-ide` | `srd-copilot.updateUserCache`：`userId`、`userAccount`、`userEmail`、`apiKey`、`cfToken`、`cfTokenExpiresAt`、`refreshToken`、`refreshTokenExpiresAt`、`appId`（即 OAuth `client_id` / `X-Cf-AppId`，随 Space 分发，本机实测值略）、`signingSecret`、`baseURL`（`https://www.srdcloud.cn`） |
 | `srdcloud.srdcloud-chat-agent` | `srdcloud.user.info`（含 `cfToken`、`appId`、`signingSecret`）、`srdcloud.project.info`、`srdcloud.model.list`（内置模型清单，`accessMode: LEGACY`） |
 | `secret://{...}` | Electron safeStorage（DPAPI）加密的 Buffer，插件**不读取** |
 
