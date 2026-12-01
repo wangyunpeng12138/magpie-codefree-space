@@ -4,6 +4,9 @@ node_modules/
 # intermediate artifacts from research and development
 temp/
 
+# local agent workspace data
+.workbuddy-ai/
+
 # logs
 *.log
 npm-debug.log*

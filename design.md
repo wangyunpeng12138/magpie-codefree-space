@@ -252,3 +252,52 @@ magpie-codefree-space/
 - 上游返回 401 时先重读磁盘登录态、再刷新、最多重试一次；429 等错误保持原状态码。
 - Space 与插件恰好同时刷新仍可能冲突，README 已如实声明（先退出 Space 重新登录再连插件）。
 - 仅验证 Windows 11；非官方插件，与研发云、CodeFree Space、magpie 无官方关联。
+
+### 上游 400 的成因与内容块归一化（2026-12-01 排查）
+
+线上反馈“路由刚开始能用，过一会儿就 400 `Bad Request`”。用本机 magpie 的 `~/.config/magpie/usage.jsonl` 定位：该 provider 82 次调用中 79 次成功全部不含图片，3 次失败全部含图片（2.37MB / 2.37MB / 0.70MB），上游响应体固定 13 字节纯文本 `Bad Request\n\n`。对真实上游做对照实验后确认，`/api/acbackend/codechat/v1/completions` 的绑定规则非常窄：
+
+| 请求形态 | 上游结果 |
+|---|---|
+| `{type:"text"}` + `{type:"image_url", image_url:{url:"data:..."}}` | 200（图片 2.3MB 也 200，与体积无关） |
+| `{type:"image", source:{type:"base64",...}}`（Anthropic 方言） | 400 `Bad Request` |
+| `{type:"input_image", image_url:"data:..."}`（Responses 方言） | 400 `Bad Request` |
+| `{type:"input_text"}` / `{type:"file"}` / `{type:"video_url"}` | 400 `Bad Request` |
+| `image_url` 为裸 base64（无 `data:` 前缀） | 400 `Bad Request` |
+| 图片发给 GLM-5.3 / Auto（纯文本模型） | 400 `Bad Request` |
+| `max_tokens` 超模型上限 | 400，但带 Go 校验 JSON（`lteMaxTokens`） |
+
+即：**400 的纯文本 `Bad Request` 只表示“内容块无法绑定”**，与 token、签名、会话无关；而“先用一阵子突然 400”对应的是对话里第一次出现图片/截图。`assistant` 的 `reasoning_content`、`content:null` + `tool_calls`、`developer` 角色、`stream_options` 等额外字段均被上游容忍，不是原因。
+
+因此 `runtime.mjs` 在转发前做内容块归一化（`normalizeMessages`）：
+
+- `text` / `input_text` / `output_text` → `text`；
+- `image_url` / `image` / `input_image`，以及旧式 `message.images[]` → `image_url` 对象；URL 依次取自 `image_url`（字符串或对象）、`source.url`、`source.data`（配 `media_type` 拼 `data:`）、`data`；
+- 裸 base64 按魔数（PNG/JPEG/GIF/WebP/BMP）补 `data:` 前缀，因为上游只认 data URL；
+- `file` / `input_file` / `input_audio` / `video_url` 等上游不支持的块被丢弃并计数（`content` 变成空字符串，`content:null` 的 tool_call 消息保持 `null`）；
+- 400 且响应体是纯文本时，用 OpenAI 错误结构重写为可读原因（模型不支持图片 / 已丢弃 N 个内容块 / 请检查请求体），原始状态码不变。
+
+验证：15 项模拟测试（新增归一化与 400 解释两项）+ 真实上游回归，上述五种此前 400 的形态现均 200；纯文本模型收图片时仍 400，但提示改为“模型 GLM-5.3 不接受图片内容，请改用多模态模型”。
+
+### 第二次排查：模型名落在纯文本条目上（2026-12-01 上午）
+
+归一化上线后重启 magpie，dsh 仍然 400（`up_parts.images ≈ 697 KB`）。逐个排除后定位到**模型名**：Space 目录里同一模型有两条记录，只有带 `-TokenPlan` 的那条接受图片。
+
+| 请求里的 model | 文本 | 图片 |
+|---|---|---|
+| `DeepSeek-V4.1-Flash-1017` | 200 | 400 |
+| `DeepSeek-V4.1-Flash-1017-TokenPlan` | 200 | 200 |
+| `Qwen3.8-27B` | 200 | 400 |
+| `Qwen3.8-27B-TokenPlan` | 200 | 200 |
+
+magpie 转发给插件的是**显示名**（`displayName`，不带 `-TokenPlan`），纯文本对话两种名字都能过，所以只有图片会失败——这就是“纯文本一直好用、一贴截图就 400”的根因。修复：`models()` 时建立 `displayName/modelName → modelName` 的别名表，`chat()` 先把请求里的模型名归一化到目录中的 `modelName`，并优先选择 `attachment: true` 的同名前缀条目（`Qwen3.8-27B` → `Qwen3.8-27B-TokenPlan`）；`modelName` 请求头同步使用归一化后的名字。
+
+另外补了两处健壮性：
+
+- data URL 重建：带换行/空白的 base64 会被修复（上游对空白直接 400），SVG 与百分号编码负载丢弃并计数；
+- 400 诊断：把请求结构（角色、内容块类型、图片 URL 前缀/长度/是否含空白/mime，不含图片字节）写入 `~/.codefree-space/last-reject.json`，错误信息带上路径，`explainRejection` 也改为按目录能力区分“模型不支持图片”与“图片负载不被接受”。
+
+关于 Space 自带的看图链路：`read_image` 工具把本地图片上传到 `ai-annex/` 存储，再交给 MCP 视觉工具 `image_parse` / `image_to_dsl`，返回文本结果。它是 Space agent 的工具链而非模型接口，magpie 转发的是对话请求，插件不接入；对话接口对 `-TokenPlan` 模型本身支持图片（四象限图实测能正确回答象限颜色），无需绕道。
+
+验证：17 项模拟测试通过；真实上游四象限图回归，`DeepSeek-V4.1-Flash-1017`、`Qwen3.8-27B` 经归一化后均 200 且答对“红色”，GLM-5.3 / Auto 仍 400 但提示准确。
+
